@@ -71,3 +71,38 @@ async def test_unconfigured_auth_rejects_everything():
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         assert (await c.get("/whoami", headers=_auth(_token()))).status_code == 401
+
+
+async def test_es256_token_verified_via_jwks(monkeypatch):
+    """Production path: Supabase signs with ES256 and the backend fetches keys from JWKS."""
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    import app.core.security as sec
+
+    private = ec.generate_private_key(ec.SECP256R1())
+    other = ec.generate_private_key(ec.SECP256R1())
+    fake_client = SimpleNamespace(
+        get_signing_key_from_jwt=lambda _t: SimpleNamespace(key=private.public_key())
+    )
+    monkeypatch.setattr(sec, "_jwks_client", lambda _url: fake_client)
+
+    settings = Settings(supabase_url="https://example.supabase.co", _env_file=None)
+    app = FastAPI()
+    register_error_handlers(app)
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    @app.get("/whoami")
+    async def whoami(user: CurrentUser = Depends(get_current_user)):
+        return {"id": user.id}
+
+    claims = {"sub": "user-9", "aud": "authenticated", "exp": int(time.time()) + 600}
+    good = jwt.encode(claims, private, algorithm="ES256", headers={"kid": "k1"})
+    forged = jwt.encode(claims, other, algorithm="ES256", headers={"kid": "k1"})
+    hs256 = jwt.encode(claims, "x" * 40, algorithm="HS256")  # alg-confusion attempt
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        assert (await c.get("/whoami", headers=_auth(good))).json() == {"id": "user-9"}
+        assert (await c.get("/whoami", headers=_auth(forged))).status_code == 401
+        assert (await c.get("/whoami", headers=_auth(hs256))).status_code == 401

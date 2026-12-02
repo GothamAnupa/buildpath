@@ -18,9 +18,7 @@ def get_engine() -> AsyncEngine:
     if not url:
         raise RuntimeError("DATABASE_URL is not configured")
     # statement_cache_size=0: required for Supabase's transaction pooler (pgbouncer, port 6543)
-    return create_async_engine(
-        url, pool_pre_ping=True, connect_args={"statement_cache_size": 0}
-    )
+    return create_async_engine(url, pool_pre_ping=True, connect_args={"statement_cache_size": 0})
 
 
 @lru_cache
