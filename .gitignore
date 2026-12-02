@@ -38,3 +38,7 @@ mobile/android/app/release
 *.iml
 .DS_Store
 Thumbs.db
+
+# Local Flutter dart-defines (contain the Supabase key)
+mobile/dart_defines.json
+*.log
